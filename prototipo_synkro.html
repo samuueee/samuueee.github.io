@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>Prototipo - Interoperabilidad Transporte (simulación)</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <!-- Leaflet -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <style>
+    body { 
+      font-family: Inter, system-ui, Arial; 
+      margin:0; 
+      display:flex; 
+      height:100vh; 
+      background-color:#ffffff;
+    }
+    #map { flex:1; }
+    .sidebar { 
+      width:420px; 
+      padding:16px; 
+      background:#0b2465; 
+      color:white; 
+      box-shadow: -4px 0 16px rgba(0,0,0,0.08); 
+      overflow:auto; 
+    }
+    h2 { margin:0 0 8px 0; color:#37d598; }
+    label { display:block; font-size:13px; margin-top:12px; }
+    input, select { 
+      width:100%; 
+      padding:8px; 
+      box-sizing:border-box; 
+      margin-top:6px; 
+      border-radius:6px; 
+      border:1px solid #37d598;
+    }
+    .options { margin-top:12px; display:flex; flex-direction:column; gap:8px; }
+    .card { 
+      border:1px solid #37d598; 
+      padding:10px; 
+      border-radius:8px; 
+      background:#ffffff; 
+      color:#0b2465;
+    }
+    .route-legs { font-size:13px; color:#333; }
+    button { 
+      margin-top:10px; 
+      padding:10px 12px; 
+      border-radius:8px; 
+      border:0; 
+      cursor:pointer; 
+      background:#37d598; 
+      color:#0b2465; 
+      font-weight:600;
+    }
+    button:hover { background:#2dc08a; }
+    .muted { color:#cccccc; font-size:13px; }
+    .notification { 
+      margin-top:10px; 
+      padding:8px; 
+      background:#fff3cd; 
+      border-radius:6px; 
+      border:1px solid #ffeeba; 
+      color:#0b2465;
+    }
+    .status-ok { color:#37d598; font-weight:600; }
+    .status-bad { color:#b30000; font-weight:700; }
+    .footer { margin-top:12px; font-size:12px; color:#cccccc; }
+    .small { font-size:12px; color:#eeeeee; }
+  </style>
+</head>
+<body>
+  <div class="sidebar">
+    <h2>Interoperabilidad - Simulación</h2>
+    <div class="muted">Bogotá — prototipo funcional (simulado)</div>
+
+    <label>Origen (nombre o lat,lng)</label>
+    <input id="origin" placeholder="Ej: Cerca a estación A o 4.641,-74.08" value="Plaza Bolívar" />
+
+    <label>Destino (nombre o lat,lng)</label>
+    <input id="destination" placeholder="Ej: Chapinero" value="Estación Suba" />
+
+    <div style="display:flex; gap:8px;">
+      <button id="btnPlan">Planificar ruta</button>
+      <button id="btnFollow" style="background:#ffffff; color:#0b2465;">Seguir viaje</button>
+    </div>
+
+    <div class="options" id="optionsBox" style="margin-top:12px;"></div>
+
+    <div id="timeline" style="margin-top:12px;"></div>
+
+    <div id="notifArea"></div>
+
+    <div class="footer">
+      <div><strong>KPI sim:</strong> % conexiones exitosas simuladas</div>
+      <div id="kpi" class="small">Conexiones OK: 0 / 0</div>
+    </div>
+  </div>
+
+  <div id="map"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+const map = L.map('map').setView([4.60971, -74.08175], 12);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19}).addTo(map);
+
+const stops = {
+  "Plaza Bolívar": [4.5981, -74.0758],
+  "Estación Universidades": [4.6023, -74.0668],
+  "Estación Calle 72": [4.6709, -74.0488],
+  "Estación Suba": [4.7351, -74.1100],
+  "Chapinero": [4.659, -74.059],
+  "Estación Central": [4.628, -74.070]
+};
+
+for (const [name, coord] of Object.entries(stops)) {
+  L.marker(coord).addTo(map).bindPopup(name);
+}
+
+const metroCoords = [
+  [4.5981, -74.0758], [4.628, -74.070], [4.659, -74.059], [4.6709, -74.0488], [4.7351, -74.1100]
+];
+const metroLine = L.polyline(metroCoords, {color:'#37d598', weight:4}).addTo(map);
+
+const busCoords = [
+  [4.6023, -74.0668], [4.628, -74.070], [4.659, -74.059], [4.6709, -74.0488]
+];
+const busLine = L.polyline(busCoords, {color:'#0b2465', weight:4}).addTo(map);
+
+function createMovingMarker(pathCoords, iconText) {
+  const marker = L.circleMarker(pathCoords[0], {radius:8, color:'#37d598', fillColor:'#37d598', fillOpacity:1}).addTo(map);
+  marker.iconText = iconText;
+  marker.path = pathCoords;
+  marker.posIndex = 0;
+  marker.speed = 0.0009 + Math.random()*0.0014;
+  marker.update = function(dt) {
+    const i = this.posIndex;
+    const next = (i+1) % this.path.length;
+    const cur = this.path[i], nx = this.path[next];
+    const lat = cur[0] + (nx[0]-cur[0])*0.01*this.speed*dt;
+    const lng = cur[1] + (nx[1]-cur[1])*0.01*this.speed*dt;
+    this.setLatLng([lat,lng]);
+    if (Math.random() < 0.02*this.speed*dt) {
+      this.posIndex = next;
+    }
+  };
+  marker.bindTooltip(iconText, {permanent:true, direction:'right'});
+  return marker;
+}
+
+const metroVehicle = createMovingMarker(metroCoords, 'Metro 🚆');
+const busVehicle = createMovingMarker(busCoords, 'TM 🚌');
+
+let lastTick = Date.now();
+setInterval(()=> {
+  const now = Date.now();
+  const dt = (now - lastTick) / 1000.0; lastTick = now;
+  metroVehicle.update(dt);
+  busVehicle.update(dt);
+  maybeTriggerConnectionCheck();
+}, 400);
+
+const btnPlan = document.getElementById('btnPlan');
+const optionsBox = document.getElementById('optionsBox');
+const timeline = document.getElementById('timeline');
+const notifArea = document.getElementById('notifArea');
+const kpi = document.getElementById('kpi');
+
+let stats = {ok:0,total:0};
+
+btnPlan.addEventListener('click', ()=> {
+  const origin = document.getElementById('origin').value || 'Plaza Bolívar';
+  const destination = document.getElementById('destination').value || 'Estación Suba';
+  const plans = generateMockPlans(origin, destination);
+  renderPlans(plans);
+});
+
+function generateMockPlans(origin, destination) {
+  const plans = [];
+  plans.push({
+    id: 'opt-1',
+    label: 'Rápida (Metro + taxi última milla)',
+    legs: [
+      {mode:'walk', from:origin, to:'Estación Central', time:6},
+      {mode:'metro', from:'Estación Central', to:'Estación Calle 72', time:14},
+      {mode:'taxi', from:'Estación Calle 72', to:destination, time:8}
+    ],
+    totalTime: 28,
+    cost: 7000,
+    p_conn: 0.88
+  });
+  plans.push({
+    id:'opt-2',
+    label:'Económica (Transmilenio + caminar)',
+    legs:[
+      {mode:'walk', from:origin, to:'Estación Universidades', time:8},
+      {mode:'transmilenio', from:'Estación Universidades', to:'Estación Calle 72', time:20},
+      {mode:'walk', from:'Estación Calle 72', to:destination, time:15}
+    ],
+    totalTime:43,
+    cost: 2500,
+    p_conn: 0.70
+  });
+  const congestionFactor = Math.random() * 20;
+  plans.push({
+    id:'opt-3',
+    label:'Taxi directo (puerta a puerta)',
+    legs:[{mode:'taxi', from:origin, to:destination, time:26 + Math.round(congestionFactor/2)}],
+    totalTime: 26 + Math.round(congestionFactor/2),
+    cost: 14000 + Math.round(congestionFactor*200),
+    p_conn: 0.95 - congestionFactor*0.01
+  });
+  return plans;
+}
+
+function renderPlans(plans) {
+  optionsBox.innerHTML = '';
+  timeline.innerHTML = '';
+  notifArea.innerHTML = '';
+  plans.forEach(plan => {
+    const div = document.createElement('div');
+    div.className = 'card';
+    div.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <div>
+          <div style="font-weight:700">${plan.label}</div>
+          <div class="muted small">${plan.totalTime} min • $${plan.cost}</div>
+        </div>
+        <div style="text-align:right;">
+          <div class="${plan.p_conn>0.8 ? 'status-ok' : 'status-bad'}">${Math.round(plan.p_conn*100)}% prob conexión</div>
+          <button data-plan="${plan.id}">Seleccionar</button>
+        </div>
+      </div>
+      <div class="route-legs" style="margin-top:8px;">
+        ${plan.legs.map(l=>`<div>• ${l.mode.toUpperCase()} — ${l.from} ⟶ ${l.to} (${l.time} min)</div>`).join('')}
+      </div>
+    `;
+    optionsBox.appendChild(div);
+    div.querySelector('button').addEventListener('click', ()=> onSelectPlan(plan));
+  });
+}
+
+let activePlan = null;
+let activeReservation = null;
+
+function onSelectPlan(plan) {
+  activePlan = plan;
+  timeline.innerHTML = `
+    <div class="card">
+      <div style="font-weight:700">${plan.label}</div>
+      <div class="muted">Tiempo estimado: ${plan.totalTime} min • Costo: $${plan.cost}</div>
+      <div style="margin-top:8px;">
+        <button id="reserveBtn">Reservar taxi (simulación)</button>
+      </div>
+      <div id="planStatus" style="margin-top:8px;"></div>
+    </div>
+  `;
+  document.getElementById('reserveBtn').addEventListener('click', ()=> simulateTaxiReservation(plan));
+  updatePlanStatus();
+}
+
+function simulateTaxiReservation(plan) {
+  const statusEl = document.getElementById('planStatus');
+  if (!plan.legs.find(l=>l.mode==='taxi')) {
+    statusEl.innerHTML = `<div class="muted">Este plan no incluye taxi.</div>`;
+    return;
+  }
+  statusEl.innerHTML = `<div class="muted">Reservando taxi…</div>`;
+  setTimeout(()=> {
+    activeReservation = {
+      id: 'resv-' + Math.floor(Math.random()*10000),
+      eta_arrival_min: 6,
+      status: 'CONFIRMED',
+      reservedAt: Date.now()
+    };
+    statusEl.innerHTML = `
+      <div style="font-weight:700; color:#37d598;">Taxi confirmado ✅</div>
+      <div class="muted">Taxi llega en ~${activeReservation.eta_arrival_min} min. Reservation id: ${activeReservation.id}</div>
+    `;
+    stats.total += 1;
+    updateKPI();
+  }, 1200);
+}
+
+function maybeTriggerConnectionCheck() {
+  if (!activePlan) return;
+  const danger = Math.random();
+  const riskThreshold = 1 - activePlan.p_conn;
+  const planStatusEl = document.getElementById('planStatus');
+  const hasTaxi = !!activeReservation;
+  if (danger < riskThreshold) {
+    if (planStatusEl) {
+      planStatusEl.innerHTML += `<div class="notification">¡Atención! Riesgo de perder conexión.</div>`;
+    }
+  } else {
+    if (planStatusEl && Math.random() < 0.04) {
+      planStatusEl.innerHTML += `<div class="notification" style="background:#d4edda;border-color:#c3e6cb">¡Vas bien! Conexión alta ✅</div>`;
+      stats.ok += 1; updateKPI();
+    }
+  }
+}
+
+function showToast(msg, type='warn') {
+  const d = document.createElement('div');
+  d.className='notification';
+  d.innerText = msg;
+  notifArea.appendChild(d);
+  setTimeout(()=> d.remove(), 5000);
+}
+
+function updateKPI(){ 
+  kpi.innerText = `Conexiones OK: ${stats.ok} / ${stats.total}`; 
+}
+
+let follow = false;
+document.getElementById('btnFollow').addEventListener('click', ()=>{
+  follow = !follow;
+  document.getElementById('btnFollow').innerText = follow ? 'Dejar de seguir' : 'Seguir viaje';
+  if (follow) map.setView(metroVehicle.getLatLng(), 13);
+});
+
+setInterval(()=> {
+  if (follow) map.panTo(metroVehicle.getLatLng(), {animate:true});
+}, 1000);
+
+document.addEventListener('DOMContentLoaded', ()=> btnPlan.click());
+  </script>
+</body>
+</html>
